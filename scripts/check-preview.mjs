@@ -45,7 +45,8 @@ for (const [path, type] of [['style.css','text/css'], ['forms.js','text/javascri
   const asset = await check('/assets/' + path, 200, type);
   assert.ok((await asset.arrayBuffer()).byteLength > 0);
 }
-for (const [path, status, destination] of [['/organization',307,'/organization/'],
+for (const [path, status, destination] of [['/home',301,'/'], ['/home/',301,'/'],
+  ['/organization',307,'/organization/'], ['/organization?review=1',307,'/organization/?review=1'],
   ['/pages/cookie-policy',302,'/privacy/'], ['/pages/cookie-policy/',302,'/privacy/']]) {
   const redirect = await check(path, status);
   assert.equal(new URL(redirect.headers.get('location'), site).href, new URL(destination, site).href);

@@ -12,13 +12,31 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header><div class="wrap header-inner"><a href="/" class="brand"><img src="/assets/logo.webp" width="56" height="56" alt=""><span>Re-Tree BG</span></a><nav aria-label="Main navigation"><a href="/">Home</a><a href="/organization/">Organization</a><a href="/contact/">Contact</a><a href="/#donate">Donate</a><a class="button" href="/request-tree/" aria-current="page">Request a tree</a></nav></div></header>
-<main id="main" tabindex="-1"><section class="heading-band"><div class="wrap"><p class="kicker">Free tree program</p><h1>Request a tree.</h1><p class="lead">Tell us about your property. A consultation is required before receiving a tree; allocation depends on site suitability and canopy need.</p></div></section>
+<header>
+  <div class="wrap header-inner">
+    <a href="/" class="brand"><img src="/assets/logo.webp" width="56" height="56" alt=""><span>Re-Tree BG</span></a>
+    <nav aria-label="Main">
+      <a href="/">Home</a>
+      <a href="/organization/">Organization</a>
+      <a href="/contact/">Contact</a>
+      <a href="/#donate">Donate</a>
+      <a class="button" href="/request-tree/" aria-current="page">Request a tree</a>
+    </nav>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+<section class="heading-band">
+  <div class="wrap">
+    <p class="kicker">Free tree program</p>
+    <h1>Request a tree.</h1>
+    <p class="lead">Ask about a tree for your home, business, or rental property. We’ll need to visit the site before we can offer you a tree.</p>
+  </div>
+</section>
 <div class="section">
   <div class="wrap form-layout">
     <section class="form-panel">
       <h2>Apply for a free consultation</h2>
-      <p>Use Re-Tree BG’s Google Form to tell us about your planting site and how to reach you.</p>
+      <p>Use Re-Tree BG’s existing Google Form to tell us about your planting site and how to reach you.</p>
       <a class="button" href="https://docs.google.com/forms/d/e/1FAIpQLSc3QIUaPT0Nlcw6y_Bkc7wOlPMTreTgbYML5L_2wWvhwQfzVQ/viewform">Open the tree request form</a>
       <p id="form-status" class="status" role="status" aria-atomic="true" tabindex="-1"></p>
       <div id="challenge"></div>
@@ -31,7 +49,7 @@
         <div class="field"><label for="phone">Phone number *</label><input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="40" required></div>
         <div class="field"><label for="address">Street address *</label><textarea id="address" name="address" autocomplete="street-address" maxlength="300" required></textarea></div>
         <fieldset>
-          <legend>Is the property inside Bowling Green city limits? *</legend>
+          <legend>Do you live inside Bowling Green city limits? *</legend>
           <label class="choice"><input type="radio" name="cityLimits" value="Yes" required> Yes</label>
           <label class="choice"><input type="radio" name="cityLimits" value="No"> No</label>
           <label class="choice"><input type="radio" name="cityLimits" value="I don’t know"> I don’t know</label>
@@ -43,9 +61,14 @@
           <label class="choice"><input type="radio" name="benefit" value="Beauty"> Beauty</label>
           <label class="choice"><input type="radio" name="benefit" value="Wildlife habitat or food"> Wildlife habitat or food</label>
           <label class="choice"><input type="radio" name="benefit" value="Other"> Other</label>
+          <label class="choice"><input type="radio" name="benefit" value=""> Skip this question</label>
         </fieldset>
         <div class="field"><label for="benefitOther">Other benefit (optional)</label><input id="benefitOther" name="benefitOther" type="text" autocomplete="off" maxlength="200"></div>
-        <div class="field"><label for="conditions">Describe the planting site, including sun or shade, utilities, structures, and space *</label><textarea id="conditions" name="conditions" autocomplete="off" maxlength="2000" required></textarea></div>
+        <div class="field">
+          <label for="conditions">Describe the planting site *</label>
+          <p class="help" id="conditions-help">Include sun or shade, overhead power lines, underground utilities, distance from structures, and lot size.</p>
+          <textarea id="conditions" name="conditions" aria-describedby="conditions-help" autocomplete="off" maxlength="2000" required></textarea>
+        </div>
         <fieldset>
           <legend>Preferred contact method *</legend>
           <label class="choice"><input type="radio" name="contactPreference" value="Email" required> Email</label>
@@ -58,6 +81,7 @@
           <label class="choice"><input type="radio" name="referral" value="Friend"> Friend</label>
           <label class="choice"><input type="radio" name="referral" value="Google"> Google</label>
           <label class="choice"><input type="radio" name="referral" value="Other"> Other</label>
+          <label class="choice"><input type="radio" name="referral" value=""> Skip this question</label>
         </fieldset>
         <div class="field"><label for="referralOther">Other source (optional)</label><input id="referralOther" name="referralOther" type="text" autocomplete="off" maxlength="200"></div>
         <div class="honeypot" aria-hidden="true"><label for="website">Leave this blank</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
@@ -67,11 +91,26 @@
     </section>
     <aside class="notice">
       <h2>What happens next?</h2>
-      <p>A volunteer will contact you about a visit. A request does not guarantee a tree. We focus on sites within Bowling Green city limits.</p>
+      <p>A volunteer will contact you about a free visit. We focus on sites inside Bowling Green city limits.</p>
+      <p>We consider growing conditions and the need for tree cover nearby. A request does not guarantee a tree.</p>
       <p>Questions? <a href="mailto:retreebg@gmail.com">Email Re-Tree BG</a>.</p>
     </aside>
   </div>
 </div>
 </main>
-<footer><div class="wrap"><div><strong>Re-Tree BG, Inc.</strong><p>Bowling Green, Kentucky · 501(c)(3) nonprofit</p><a href="mailto:retreebg@gmail.com">retreebg@gmail.com</a></div><div class="footer-links"><a href="/organization/">Organization</a><a href="/privacy/">Privacy</a><a href="https://www.facebook.com/ReTreeBG/">Facebook</a></div></div></footer>
-</body></html>
+<footer>
+  <div class="wrap">
+    <div>
+      <strong>Re-Tree BG, Inc.</strong>
+      <p>Bowling Green, Kentucky · 501(c)(3) nonprofit</p>
+      <a href="mailto:retreebg@gmail.com">retreebg@gmail.com</a>
+    </div>
+    <div class="footer-links">
+      <a href="/organization/">Organization</a>
+      <a href="/privacy/">Privacy</a>
+      <a href="https://www.facebook.com/ReTreeBG/">Facebook</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

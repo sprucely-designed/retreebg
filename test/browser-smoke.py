@@ -61,6 +61,36 @@ def check_fallback(page, name):
     assert not page.get_by_role('textbox').count()
 
 
+def content(page, name):
+    ids = page.locator('[id]').evaluate_all('nodes => nodes.map(n => n.id)')
+    assert len(ids) == len(set(ids))
+    if name in ('home', 'organization'):
+        sections = ['home','apply-for-a-tree','information','donate','contact'] if name == 'home' else [
+            'headline','plain-text']
+        for number, section in enumerate(sections, 1):
+            assert page.evaluate("""([section, number]) => {
+              const target = document.getElementById(section);
+              return target && target.contains(document.getElementById(String(number)));
+            }""", [section, number]), section
+    if name == 'home':
+        expect(page.locator('.hero-visual img')).to_have_attribute('src','/assets/retree-planting.webp')
+        expect(page.locator('#donate a[href="/contact/"]').first).to_be_visible()
+        for method in ('PayPal', 'GoFundMe', 'check'):
+            expect(page.locator('#donate')).to_contain_text(method)
+        assert not page.locator('a[href*="paypal.com"], a[href*="gofundme.com"]').count()
+        faq = page.locator('details').first
+        faq.locator('summary').focus()
+        page.keyboard.press('Enter')
+        expect(faq.locator('p')).to_be_visible()
+        expect(faq.locator('p')).to_contain_text('rental')
+        page.keyboard.press('Enter')
+        expect(faq.locator('p')).to_be_hidden()
+    if name == 'organization':
+        expect(page.locator('.board dt')).to_have_count(7)
+    if name == '404':
+        expect(page.get_by_role('heading', level=1)).to_contain_text('Page not found')
+
+
 def pages(browser, width, height, label, javascript=True):
     page = browser.new_page(viewport={'width':width, 'height':height}, java_script_enabled=javascript,
                             service_workers='block')
@@ -87,6 +117,8 @@ def pages(browser, width, height, label, javascript=True):
         expect(skip).to_be_focused()
         page.keyboard.press('Enter')
         expect(page.get_by_role('main')).to_be_focused()
+        if label == 'narrow':
+            content(page, name)
         page.evaluate("document.documentElement.style.fontSize = '200%'")
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, label, '200% text')
         page.evaluate("document.documentElement.style.removeProperty('font-size')")
@@ -109,7 +141,16 @@ def fill(page, name):
     page.locator('[name=lastName]').fill('Example')
     page.locator('[name=phone]').fill('270-555-0110')
     page.locator('[name=address]').fill('123 Sample St')
+    expect(page.get_by_role('group', name='Do you live inside Bowling Green city limits?')).to_be_visible()
     page.get_by_label('Yes', exact=True).check()
+    for key in ('benefit','referral'):
+        page.locator(f'[name="{key}"]').first.check()
+        page.locator(f'[name="{key}"][value=""]').check()
+        assert page.locator(f'[name="{key}"]:checked').input_value() == ''
+    details = page.locator('[name=conditions]').get_attribute('aria-describedby')
+    hints = page.locator('#' + details).inner_text()
+    for term in ('overhead power lines','underground utilities','distance from structures','lot size'):
+        assert term in hints, term
     page.get_by_label('Text', exact=True).check()
     page.locator('[name=conditions]').fill('Sun and shade.')
     return page.locator('[name=conditions]')

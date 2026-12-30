@@ -6,6 +6,7 @@ const uncertain = 'We could not confirm delivery. Please contact us directly bef
 let widget;
 let sending = false;
 let fieldError;
+let challengeFailed = false;
 
 // Disabled controls stay out of FormData. Keep earlier text in case the visitor switches back.
 if (form.dataset.form === 'tree-request') {
@@ -36,7 +37,7 @@ function clearFieldError() {
   else field.removeAttribute('aria-describedby');
   note.remove();
   fieldError = null;
-  show('');
+  if (!challengeFailed) show('');
 }
 
 function showFieldError(name, message) {
@@ -56,7 +57,7 @@ function showFieldError(name, message) {
   fieldError = {field, note, description};
   field.setAttribute('aria-invalid', 'true');
   field.setAttribute('aria-describedby', [description, note.id].filter(Boolean).join(' '));
-  show('Nothing was sent.', true);
+  show(challengeFailed ? challengeProblem : 'Nothing was sent.', true);
   group.scrollIntoView({block: 'center'});
   field.focus();
 }
@@ -77,8 +78,9 @@ function loadTurnstile() {
 }
 
 function pause() {
+  challengeFailed = true;
   button.disabled = true;
-  if (!sending && !status.textContent) show(challengeProblem, true);
+  if (!sending && (fieldError || !status.textContent)) show(challengeProblem, true);
 }
 
 function resetChallenge() {
@@ -87,7 +89,7 @@ function resetChallenge() {
     window.turnstile.reset(widget);
   } catch {
     // Preserve the submission result even when the next challenge fails.
-    if (!status.textContent) show(challengeProblem, true);
+    pause();
   }
 }
 
@@ -109,6 +111,7 @@ async function init() {
       'response-field': false,
       callback() {
         if (sending) return;
+        challengeFailed = false;
         form.hidden = false;
         button.disabled = false;
         if (status.textContent === challengeProblem) show('');

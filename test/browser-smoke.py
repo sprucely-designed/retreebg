@@ -195,6 +195,7 @@ def field_errors(page, name, send, action):
         route.fulfill(status=400, json={'ok':False, **replies.pop(0)})
 
     page.route(url, reject)
+    status = page.get_by_role('status')
     person = 'name' if name == 'contact' else 'firstName'
     details = 'message' if name == 'contact' else 'conditions'
     for key, value, message in [(person, '   ', 'Enter your name.'),
@@ -205,11 +206,21 @@ def field_errors(page, name, send, action):
         described = field.get_attribute('aria-describedby')
         field.fill(value)
         replies.append({'field':key, 'message':message})
+        if key == 'email':
+            page.evaluate("""() => {
+                turnstile.savedReset = turnstile.reset;
+                turnstile.reset = () => { throw Error('Widget unavailable'); };
+            }""")
         send.click()
         expect(field).to_be_focused()
         expect(field).to_have_attribute('aria-invalid', 'true')
         expect(field).to_have_value(value)
-        expect(send).to_be_enabled()
+        if key != 'email':
+            expect(send).to_be_enabled()
+            event = 'error-callback' if key == person else 'expired-callback'
+            page.evaluate('event => turnstile.options[event]()', event)
+        expect(send).to_be_disabled()
+        expect(status).to_contain_text('spam check')
         assert posts[-1][key] == value
         assert field.get_attribute('aria-describedby').split() == (described or '').split() + ['field-error']
         expect(page.locator('#field-error')).to_have_text(message)
@@ -219,6 +230,13 @@ def field_errors(page, name, send, action):
         assert not field.get_attribute('aria-invalid')
         assert field.get_attribute('aria-describedby') == described
         expect(page.locator('#field-error')).to_have_count(0)
+        expect(status).to_contain_text('spam check')
+        expect(send).to_be_disabled()
+        if key == 'email':
+            page.evaluate('() => { turnstile.reset = turnstile.savedReset; }')
+        page.evaluate('turnstile.reset()')
+        expect(send).to_be_enabled()
+        expect(status).to_be_empty()
     choice = 'topic' if name == 'contact' else 'contactPreference'
     selected = page.locator(f'input[name="{choice}"]:checked')
     saved = selected.input_value()
@@ -229,8 +247,15 @@ def field_errors(page, name, send, action):
     expect(selected).to_have_accessible_description('Choose a listed option.')
     expect(page.locator('#field-error')).to_be_in_viewport(ratio=1)
     expect(selected).to_be_in_viewport(ratio=1)
+    page.evaluate("turnstile.options['timeout-callback']()")
+    expect(send).to_be_disabled()
+    expect(status).to_contain_text('spam check')
     page.locator(f'input[name="{choice}"]').first.check()
     expect(page.locator('#field-error')).to_have_count(0)
+    expect(status).to_contain_text('spam check')
+    page.evaluate('turnstile.reset()')
+    expect(send).to_be_enabled()
+    expect(status).to_be_empty()
     page.locator(f'input[name="{choice}"][value="{saved}"]').check()
     for key in ['website', 'submit', '#form-status', 'constructor']:
         replies.append({'field':key, 'message':'Check your entries.'})

@@ -388,11 +388,13 @@ test('field errors identify the first correction without echoing input or sendin
     ['contact',contact,'name','  ',/enter.*name/i],
     ['contact',contact,'message',' \n\t',/enter.*message/i],
     ['contact',contact,'email','a@b',/email address.*domain/i],
+    ['contact',contact,'email','a..b@example.org',/email address.*name@example\.org/i],
     ['contact',contact,'message','x'.repeat(2001),/2000.*message/i],
     ['contact',contact,'topic','private-input',/choose.*topic/i],
     ['tree-request',tree,'firstName','\t',/enter.*first name/i],
     ['tree-request',tree,'address','  ',/enter.*street address/i],
     ['tree-request',tree,'email','a@b',/email address.*domain/i],
+    ['tree-request',tree,'email','.example@example.org',/email address.*name@example\.org/i],
     ['tree-request',tree,'conditions','x'.repeat(2001),/2000.*planting/i],
     ['tree-request',tree,'cityLimits','private-input',/choose.*city limits/i]
   ]) {
@@ -401,7 +403,7 @@ test('field errors identify the first correction without echoing input or sendin
     const body=await response.json();
     assert.deepEqual(body,{ok:false,field,message:body.message});
     assert.match(body.message,instruction);
-    assert.doesNotMatch(body.message,/spam|private-input|a@b|xxxx|secret-key|one-time-token|mock-server-token/i);
+    assert.doesNotMatch(body.message,/spam|private-input|a@b|a\.\.b|\.example@|xxxx|secret-key|one-time-token|mock-server-token/i);
   }
   assert.equal(calls.length,0);
 });

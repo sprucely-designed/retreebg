@@ -95,7 +95,11 @@ function validate(input,fields) {
     if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(raw))return null;
     if(/[\r\n\t]/.test(raw) && !['address','conditions','message'].includes(key))return null;
     if(key==='email' && !validEmail(raw)){
-      return {field:key,message:'Enter an email address with a full domain, including a dot.'};
+      const domain=raw.split('@')[1];
+      const message=domain && !domain.includes('.')
+        ? 'Enter an email address with a full domain, including a dot.'
+        : 'Check your email address. Use a format like name@example.org.';
+      return {field:key,message};
     }
     result[key]=value;
   }

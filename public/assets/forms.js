@@ -6,6 +6,19 @@ const uncertain = 'We could not confirm delivery. Please contact us directly bef
 let widget;
 let sending = false;
 
+// Disabled controls stay out of FormData. Keep earlier text in case the visitor switches back.
+if (form.dataset.form === 'tree-request') {
+  function syncOtherAnswers() {
+    for (const name of ['benefit', 'referral']) {
+      form.elements[name + 'Other'].disabled = form.elements[name].value !== 'Other';
+    }
+  }
+  form.addEventListener('change', syncOtherAnswers);
+  form.addEventListener('reset', () => queueMicrotask(syncOtherAnswers));
+  window.addEventListener('pageshow', syncOtherAnswers);
+  syncOtherAnswers();
+}
+
 function show(message, isError = false, focus = false) {
   status.textContent = message;
   status.toggleAttribute('data-error', isError);

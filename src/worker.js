@@ -93,6 +93,9 @@ function validate(input,fields) {
     if(key==='email'&&!validEmail(raw))return null;
     result[key]=value;
   }
+  // A changed or skipped choice withdraws any previous free-text answer.
+  if (result.benefit !== 'Other') delete result.benefitOther;
+  if (result.referral !== 'Other') delete result.referralOther;
   return result;
 }
 async function verify(fetcher,request,env,token,action,hostname){

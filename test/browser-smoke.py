@@ -144,8 +144,16 @@ def fill(page, name):
     expect(page.get_by_role('group', name='Do you live inside Bowling Green city limits?')).to_be_visible()
     page.get_by_label('Yes', exact=True).check()
     for key in ('benefit','referral'):
+        other = page.locator(f'[name="{key}Other"]')
+        expect(other).to_be_disabled()
+        page.locator(f'[name="{key}"][value="Other"]').check()
+        other.fill('Synthetic alternative')
         page.locator(f'[name="{key}"]').first.check()
+        expect(other).to_be_disabled()
+        page.locator(f'[name="{key}"][value="Other"]').check()
+        expect(other).to_have_value('Synthetic alternative')
         page.locator(f'[name="{key}"][value=""]').check()
+        expect(other).to_be_disabled()
         assert page.locator(f'[name="{key}"]:checked').input_value() == ''
     details = page.locator('[name=conditions]').get_attribute('aria-describedby')
     hints = page.locator('#' + details).inner_text()
@@ -240,6 +248,8 @@ def submissions(browser, name):
         assert len(messages) == index+1
         assert messages[-1]['token'] == 'synthetic-token'
         assert messages[-1]['website'] == ''
+        if name == 'request':
+            assert 'benefitOther' not in messages[-1] and 'referralOther' not in messages[-1]
         if index < len(results)-1:
             assert field.input_value() == original, (name, 'lost input', index)
             assert 'Incorrect success' not in status.inner_text()

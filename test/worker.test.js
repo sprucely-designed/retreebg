@@ -369,3 +369,15 @@ test('tree request preserves the residence question and optional choices',async(
   assert.equal((await handler(request('/api/tree-request',minimal),vars)).status,200);
   assert.doesNotMatch(JSON.parse(calls[3].options.body).TextBody,/Tree benefit|Referral source/);
 });
+
+test('skip or change an optional choice without mailing a previous Other answer',async()=>{
+  for (const choices of [{benefit:'',referral:''},{benefit:undefined,referral:undefined},
+    {benefit:'Shade',referral:'Friend'},{benefit:'Other',referral:'Google'},{benefit:'Beauty',referral:'Other'}]){
+    const {handler,calls}=harness();
+    const payload={...tree,...choices,benefitOther:'prior benefit',referralOther:'prior referral'};
+    assert.equal((await handler(request('/api/tree-request',payload),vars)).status,200);
+    const {TextBody}=JSON.parse(calls[1].options.body);
+    assert.equal(TextBody.includes('prior benefit'),choices.benefit==='Other');
+    assert.equal(TextBody.includes('prior referral'),choices.referral==='Other');
+  }
+});

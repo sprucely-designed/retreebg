@@ -5,7 +5,7 @@ const forms = {
     fields: {
       firstName: ['First name',120,true], lastName: ['Last name',120,true],
       email: ['Email',254,true], phone: ['Phone',40,true], address: ['Street address',300,true],
-      cityLimits: ['Inside city limits',40,true,['Yes','No','I don’t know']],
+      cityLimits: ['Residence inside Bowling Green city limits',40,true,['Yes','No','I don’t know']],
       benefit: ['Tree benefit',60,false,['Shade','Privacy or noise barrier','Beauty','Wildlife habitat or food','Other']],
       benefitOther: ['Other benefit',200,false],
       conditions: ['Planting conditions',2000,true],
@@ -23,23 +23,45 @@ const forms = {
     }
   }
 };
-const emailPattern = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/u;
 const json = (body,status=200,extra={}) => Response.json(body,{status,headers:{
-  'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra
+  'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+  'X-Robots-Tag':'noindex, nofollow','Cross-Origin-Resource-Policy':'same-origin',
+  'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  ...extra
 }});
 const error = (message,status=400,extra) => json({ok:false,message},status,extra);
 const unavailable = () => error('This form is not available right now. Please use the alternate contact option on the page.',503);
-const validEmail = s => typeof s==='string' && s.length<=254 && emailPattern.test(s) && !/[\u0000-\u001f\u007f]/u.test(s);
-const allowedHosts = env => (env.ALLOWED_HOSTNAMES || '').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
-function enabled(env,hostname) {
-  return env.FORMS_ENABLED==='true' && Boolean(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY && env.POSTMARK_SERVER_TOKEN)
-    && env.POSTMARK_SERVER_TOKEN!=='POSTMARK_API_TEST'
+const validToken = value => typeof value==='string' && /^[!-~]+$/.test(value);
+// Cloudflare publishes bypass keys for test widgets. They must never enable mail.
+const validTurnstileKey = key => validToken(key) && !/^[123]x0{20,}[a-z]{2}$/i.test(key)
+  && key!=='replace-with-test-or-preview-secret';
+function validDomain(name) {
+  return name.length<=253 && name.includes('.') && name.split('.').every(
+    label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)
+  );
+}
+function validEmail(address) {
+  if(typeof address!=='string' || address.length>254)return false;
+  const [local,domain,...extra]=address.split('@');
+  return local.length<=64 && domain!==undefined && extra.length===0 && validDomain(domain)
+    && local.split('.').every(part=>/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+$/i.test(part));
+}
+function enabled(env,url) {
+  if(url.protocol!=='https:' || url.port) return false;
+  if(env.FORMS_ENABLED!=='true' || typeof env.ALLOWED_HOSTNAMES!=='string') return false;
+  const hosts=env.ALLOWED_HOSTNAMES.split(',').map(host=>host.trim().toLowerCase());
+  return hosts.includes(url.hostname) && hosts.every(validDomain)
+    && validTurnstileKey(env.TURNSTILE_SITE_KEY) && validTurnstileKey(env.TURNSTILE_SECRET_KEY)
+    && env.TURNSTILE_SITE_KEY!==env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY!==env.POSTMARK_SERVER_TOKEN
+    && validToken(env.POSTMARK_SERVER_TOKEN) && env.POSTMARK_SERVER_TOKEN.toUpperCase()!=='POSTMARK_API_TEST'
+    && validToken(env.POSTMARK_STREAM)
     && validEmail(env.POSTMARK_FROM) && validEmail(env.POSTMARK_TO)
-    && allowedHosts(env).includes(hostname)
     && typeof env.FORM_RATE_LIMITER?.limit==='function';
 }
 async function readJson(request) {
-  if (Number(request.headers.get('Content-Length'))>MAX_BODY) throw new RangeError();
+  const size=request.headers.get('Content-Length');
+  if(size!==null && !/^\d+$/.test(size))throw new TypeError();
+  if(Number(size)>MAX_BODY)throw new RangeError();
   if (!request.body) throw new TypeError();
   const reader=request.body.getReader();
   const chunks=[];let length=0;
@@ -59,14 +81,16 @@ async function readJson(request) {
 function validate(input,fields) {
   if(!input||typeof input!=='object'||Array.isArray(input)) return null;
   if(Object.keys(input).some(k=>!Object.hasOwn(fields,k)&&k!=='website'&&k!=='token')) return null;
-  if(typeof input.website!=='string'||input.website.trim()||typeof input.token!=='string'||!input.token.trim()||input.token.length>2048) return null;
+  if(input.website!=='' || !validToken(input.token) || input.token.length>2048) return null;
   const result={};
-  for(const [key,[label,max,required,options]] of Object.entries(fields)){
-    const raw=input[key]??'';
-    if(typeof raw!=='string'||raw.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(raw))return null;
+  for(const [key,[,max,required,options]] of Object.entries(fields)){
+    const raw=Object.hasOwn(input,key)?input[key]:'';
+    if(typeof raw!=='string' || raw.length>max)return null;
+    if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(raw))return null;
+    if(/[\r\n\t]/.test(raw) && !['address','conditions','message'].includes(key))return null;
     const value=raw.trim();
     if((required&&!value)||(value&&options&&!options.includes(value)))return null;
-    if(key==='email'&&!validEmail(value))return null;
+    if(key==='email'&&!validEmail(raw))return null;
     result[key]=value;
   }
   return result;
@@ -76,39 +100,51 @@ async function verify(fetcher,request,env,token,action,hostname){
   const ip=request.headers.get('CF-Connecting-IP');
   if(ip)payload.remoteip=ip;
   const verification=await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(8000)
+    method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload),signal:AbortSignal.timeout(8000)
   });
-  if(!verification.ok)throw Error('verification unavailable');
+  if(verification.status!==200)throw Error('verification unavailable');
   const result=await verification.json();
-  return result.success===true&&result.hostname===hostname&&result.action===action;
+  const errors=result['error-codes'];
+  return result.success===true && result.hostname===hostname && result.action===action
+    && (errors===undefined || (Array.isArray(errors) && errors.length===0));
 }
 async function sendMail(fetcher,env,action,schema,data){
   const text=Object.entries(schema.fields).filter(([field])=>data[field])
     .map(([field,[label]])=>label+': '+data[field]).join('\n\n');
   const response=await fetcher('https://api.postmarkapp.com/email',{
-    method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json','X-Postmark-Server-Token':env.POSTMARK_SERVER_TOKEN},
+    method:'POST',redirect:'manual',
+    headers:{'Content-Type':'application/json',Accept:'application/json','X-Postmark-Server-Token':env.POSTMARK_SERVER_TOKEN},
     body:JSON.stringify({From:env.POSTMARK_FROM,To:env.POSTMARK_TO,ReplyTo:data.email,Subject:schema.subject,
-      TextBody:text,MessageStream:env.POSTMARK_STREAM||'outbound',TrackOpens:false,TrackLinks:'None',Tag:action}),
+      TextBody:text,MessageStream:env.POSTMARK_STREAM,TrackOpens:false,TrackLinks:'None',Tag:action}),
     signal:AbortSignal.timeout(10000)
   });
+  if(response.status!==200)return false;
   const result=await response.json();
-  return response.ok&&result.ErrorCode===0&&typeof result.MessageID==='string'&&result.MessageID.length>0;
+  return result.ErrorCode===0 && validToken(result.MessageID);
 }
 export function createHandler(fetcher=globalThis.fetch) {
   return async function handle(request,env){
     const url=new URL(request.url);
     if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(request);
+    const host=request.headers.get('Host');
+    if(host!==null && host.toLowerCase()!==url.host)return error('Invalid request host.',403);
     if(url.pathname==='/api/form-config'){
       if(request.method!=='GET')return error('Method not allowed.',405,{Allow:'GET'});
-      const ready=enabled(env,url.hostname);
+      const ready=enabled(env,url);
       return json({enabled:ready,siteKey:ready?env.TURNSTILE_SITE_KEY:''});
     }
     const action=url.pathname.slice(5);
     if(!Object.hasOwn(forms,action))return error('Not found.',404);
     if(request.method!=='POST')return error('Method not allowed.',405,{Allow:'POST'});
-    if(!enabled(env,url.hostname))return unavailable();
-    if(request.headers.get('Origin')!==url.origin || request.headers.get('Sec-Fetch-Site')==='cross-site')return error('Please submit the form from this site.',403);
-    if(request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='application/json')return error('Unsupported request format.',415);
+    if(!enabled(env,url))return unavailable();
+    const site=request.headers.get('Sec-Fetch-Site');
+    if(request.headers.get('Origin')!==url.origin || (site!==null && site!=='same-origin')){
+      return error('Please submit the form from this site.',403);
+    }
+    const mediaType=request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    const encoding=request.headers.get('Content-Encoding')?.toLowerCase();
+    if(mediaType!=='application/json' || (encoding && encoding!=='identity'))return error('Unsupported request format.',415);
     let input;
     try { input=await readJson(request); }
     catch(e){return error(e instanceof RangeError?'The request is too large.':'Invalid request.',e instanceof RangeError?413:400);}
@@ -118,13 +154,14 @@ export function createHandler(fetcher=globalThis.fetch) {
     try {
       const ip=request.headers.get('CF-Connecting-IP')||'unknown';
       const {success}=await env.FORM_RATE_LIMITER.limit({key:ip});
-      if(!success)return error('Too many attempts. Please wait a minute before trying again.',429,{'Retry-After':'60'});
+      if(success===false)return error('Too many attempts. Please wait a minute before trying again.',429,{'Retry-After':'60'});
+      if(success!==true)throw Error('Missing rate-limit decision');
       if(!await verify(fetcher,request,env,input.token,action,url.hostname))return error('The spam check expired or failed. Please try it again.');
     } catch {return error('Spam protection is temporarily unavailable. Please try again later.',503);}
-    try {
-      if(!await sendMail(fetcher,env,action,schema,data))return error('We could not confirm delivery. Please contact us directly instead of submitting repeatedly.',502);
-    } catch {return error('We could not confirm delivery. Please contact us directly instead of submitting repeatedly.',502);}
-    return json({ok:true,message:action==='tree-request'?'Your tree request was submitted. A volunteer will contact you about the next steps.':'Your message was submitted. Thank you for getting in touch.'});
+    const accepted=await sendMail(fetcher,env,action,schema,data).catch(()=>false);
+    if(!accepted)return error('We could not confirm delivery. Please contact us directly before trying again.',502);
+    const item=action==='tree-request'?'tree request':'message';
+    return json({ok:true,message:'The email service accepted your '+item+' for delivery.'});
   };
 }
 export default {fetch:createHandler()};

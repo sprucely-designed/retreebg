@@ -1,78 +1,229 @@
+"""Run against local assets or PREVIEW_ORIGIN (loopback only). Never use real providers."""
+import mimetypes
+import os
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from tempfile import gettempdir
 from urllib.parse import urlsplit
-import mimetypes, os
-root=Path(__file__).resolve().parents[1]/'public'
-out=Path(os.environ.get('PREVIEW_OUTPUT', '/tmp/retreebg-previews'));out.mkdir(parents=True, exist_ok=True)
-with sync_playwright() as pw:
-  browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE'),args=['--no-sandbox','--disable-dev-shm-usage'])
-  for width,height,label in [(1440,1000,'desktop'),(375,812,'mobile')]:
-    page=browser.new_page(viewport={'width':width,'height':height},device_scale_factor=1)
-    errors=[]
-    page.on('pageerror', lambda err: errors.append(str(err)))
-    def mock(route):
-      path=urlsplit(route.request.url).path
-      if path=='/api/form-config':return route.fulfill(status=200,json={'enabled':False,'siteKey':''})
-      if path.startswith('/api/'):return route.fulfill(status=503,json={'ok':False})
-      f=root/path.lstrip('/')
-      if f.is_dir():f=f/'index.html'
-      if not f.is_file():return route.fulfill(status=404,body=(root/'404.html').read_text(),content_type='text/html')
-      return route.fulfill(path=str(f),content_type=mimetypes.guess_type(f)[0] or 'application/octet-stream')
-    page.route('https://preview.retreebg.org/**',mock)
-    for path,name in [('/','home'),('/organization/','organization'),('/request-tree/','request'),('/contact/','contact'),('/privacy/','privacy')]:
-      response=page.goto('https://preview.retreebg.org'+path,wait_until='networkidle')
-      assert response.status==200
-      assert page.locator('h1').count()==1
-      assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'{name} {label}: horizontal overflow'
-      assert page.locator('img').evaluate_all('(imgs)=>imgs.every(i=>i.complete&&i.naturalWidth>0)'),f'{name}: broken image'
-      assert page.locator('a[href^="/"]').evaluate_all('(links)=>links.every(a=>a.getAttribute("href").length>0)')
-      if name in ('request','contact'):
-        assert 'not configured' in page.locator('#form-status').inner_text()
-        assert page.locator('form input[required]').count()>0
-      if name in ('home','request'):
-        page.screenshot(path=str(out/f'{name}-{label}.png'),full_page=True)
-      print(f'{label} {path} passed')
-    assert not errors,errors
-    page.close()
-  browser.close()
 
-# Test client submission and retention of data on server failure. All traffic
-# is intercepted by the test, including the simulated Turnstile script.
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1] / 'public'
+OUT = Path(os.environ.get('PREVIEW_OUTPUT', Path(gettempdir()) / 'retreebg-previews'))
+OUT.mkdir(parents=True, exist_ok=True)
+SERVER = os.environ.get('PREVIEW_ORIGIN', '').rstrip('/')
+BASE = SERVER or 'https://preview.example.org'
+if SERVER and urlsplit(BASE).hostname not in ('127.0.0.1', 'localhost', '::1'):
+    raise ValueError('Use a loopback test server only.')
+ROUTES = {'home':'/', 'organization':'/organization/', 'request':'/request-tree/',
+          'contact':'/contact/', 'privacy':'/privacy/', '404':'/missing-page/'}
+GOOGLE = 'https://docs.google.com/forms/d/e/1FAIpQLSc3QIUaPT0Nlcw6y_Bkc7wOlPMTreTgbYML5L_2wWvhwQfzVQ/viewform'
+WIDGET = """
+window.turnstile = {
+  render(selector, options) {
+    this.options = options;
+    this.reset();
+    return 'mock-widget';
+  },
+  getResponse() { return this.token; },
+  reset() {
+    this.token = 'synthetic-token';
+    queueMicrotask(() => this.options.callback(this.token));
+  }
+};
+"""
+
+
+def assets(route):
+    req = route.request
+    url = urlsplit(req.url)
+    if req.method != 'GET' or not req.url.startswith(BASE + '/'):
+        return route.abort()
+    if SERVER:
+        return route.continue_()
+    if url.path == '/api/form-config':
+        return route.fulfill(json={'enabled':False, 'siteKey':''})
+    file = (ROOT / url.path.lstrip('/')).resolve()
+    if ROOT not in file.parents and file != ROOT:
+        return route.abort()
+    if file.is_dir():
+        file /= 'index.html'
+    if not file.is_file():
+        return route.fulfill(status=404, path=str(ROOT / '404.html'), content_type='text/html')
+    kind = 'text/javascript' if file.suffix == '.js' else mimetypes.guess_type(file)[0]
+    return route.fulfill(path=str(file), content_type=kind or 'application/octet-stream')
+
+
+def check_fallback(page, name):
+    target = GOOGLE if name == 'request' else 'mailto:retreebg@gmail.com'
+    expect(page.locator(f'main a[href="{target}"]').first).to_be_visible()
+    expect(page.locator('form')).to_be_hidden()
+    expect(page.locator('button[type=submit]')).to_be_disabled()
+    assert not page.get_by_role('textbox').count()
+
+
+def pages(browser, width, height, label, javascript=True):
+    page = browser.new_page(viewport={'width':width, 'height':height}, java_script_enabled=javascript,
+                            service_workers='block')
+    errors = []
+    page.on('pageerror', lambda err: errors.append(str(err)))
+    page.on('request', lambda req: errors.append('Unexpected request')
+            if not req.url.startswith(BASE + '/') or req.method != 'GET' else None)
+    page.route('**/*', assets)
+    for name, path in ROUTES.items():
+        response = page.goto(BASE + path)
+        assert response.status == (404 if name == '404' else 200)
+        expect(page.get_by_role('heading', level=1)).to_have_count(1)
+        expect(page.get_by_role('main')).to_have_count(1)
+        assert page.locator('img').evaluate_all('(imgs)=>imgs.every(i=>i.complete && i.naturalWidth>0)')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, label)
+        if name in ('request','contact'):
+            check_fallback(page, name)
+        skip = page.get_by_role('link', name='Skip to content')
+        # Playwright WebKit on Windows skips ordinary links with the default Tab setting.
+        if engine == 'webkit' and os.name == 'nt':
+            skip.focus()
+        else:
+            page.keyboard.press('Tab')
+        expect(skip).to_be_focused()
+        page.keyboard.press('Enter')
+        expect(page.get_by_role('main')).to_be_focused()
+        page.evaluate("document.documentElement.style.fontSize = '200%'")
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, label, '200% text')
+        page.evaluate("document.documentElement.style.removeProperty('font-size')")
+        if javascript:
+            page.evaluate('document.activeElement.blur(); window.scrollTo(0,0)')
+            page.screenshot(path=OUT / f'{name}-{label}.png', full_page=True)
+    assert not errors, errors
+    print(label, 'six pages, landmarks, keyboard, and fallbacks passed')
+    page.close()
+
+
+def fill(page, name):
+    page.locator('[name=email]').fill('test@example.org')
+    if name == 'contact':
+        page.locator('[name=name]').fill('Synthetic Contact')
+        page.get_by_label('Volunteering', exact=True).check()
+        page.locator('[name=message]').fill('Can I volunteer?')
+        return page.locator('[name=message]')
+    page.locator('[name=firstName]').fill('Synthetic')
+    page.locator('[name=lastName]').fill('Example')
+    page.locator('[name=phone]').fill('270-555-0110')
+    page.locator('[name=address]').fill('123 Sample St')
+    page.get_by_label('Yes', exact=True).check()
+    page.get_by_label('Text', exact=True).check()
+    page.locator('[name=conditions]').fill('Sun and shade.')
+    return page.locator('[name=conditions]')
+
+
+def unavailable(browser, name):
+    page = browser.new_page(service_workers='block')
+    outbound = []
+    errors = []
+    page.on('pageerror', lambda err: errors.append(str(err)))
+    page.route('**/*', assets)
+    page.route('https://challenges.cloudflare.com/**',
+               lambda route: (outbound.append('widget'), route.abort()))
+    for config in ({'enabled':'false','siteKey':'test'}, {'enabled':True,'siteKey':' '},
+                   {'enabled':False,'siteKey':''}, None, {'enabled':True,'siteKey':'test'}):
+        page.route(BASE + '/api/form-config', lambda route:
+                   route.fulfill(json=config) if config else route.abort())
+        page.goto(BASE + ROUTES[name], wait_until='networkidle')
+        check_fallback(page, name)
+        assert len(outbound) == int(config == {'enabled':True,'siteKey':'test'})
+        page.unroute(BASE + '/api/form-config')
+    assert not errors, errors
+    page.close()
+    print(name, 'bad config, unavailable network, and widget load failure passed')
+
+
+def submissions(browser, name):
+    page = browser.new_page(viewport={'width':375,'height':812}, service_workers='block')
+    page.set_default_timeout(4500)
+    errors, messages = [], []
+    page.on('pageerror', lambda err: errors.append(str(err)))
+    action = 'contact' if name == 'contact' else 'tree-request'
+    results = [(502, {'ok':False, 'message':'Could not confirm delivery.'}),
+               (200, {'ok':'false', 'message':'Incorrect success'}),
+               (500, {'ok':True, 'message':'Incorrect success'}),
+               (202, {'ok':True, 'message':'Incorrect success'}),
+               (200, {'ok':True, 'message':'   '}),
+               (200, None),
+               (429, {'ok':False, 'message':'Too many attempts.'}),
+               (200, {'ok':True, 'message':'The email service accepted your message for delivery.'})]
+
+    def intercept(route):
+        req = route.request
+        if req.url == BASE + '/api/form-config':
+            return route.fulfill(json={'enabled':True,'siteKey':'public-key'})
+        if req.url.startswith('https://challenges.cloudflare.com/turnstile/v0/api.js?'):
+            return route.fulfill(content_type='text/javascript', body=WIDGET)
+        if req.url == BASE + '/api/' + action:
+            assert req.method == 'POST' and req.headers['content-type'] == 'application/json'
+            messages.append(req.post_data_json)
+            code, data = results[len(messages)-1]
+            if data is None:
+                return route.fulfill(status=code, body='<html>Network interrupted</html>')
+            return route.fulfill(status=code, json=data)
+        return assets(route)
+
+    page.route('**/*', intercept)
+    page.goto(BASE + ROUTES[name])
+    expect(page.locator('form')).to_be_visible()
+    assert page.evaluate('turnstile.options.action') == action
+    send = page.locator('button[type=submit]')
+    send.click()
+    expect(page.locator('input[required]').first).to_be_focused()
+    field = fill(page, name)
+    original = field.input_value()
+    status = page.get_by_role('status')
+    for event in ('expired-callback', 'error-callback', 'timeout-callback'):
+        page.evaluate('e => turnstile.options[e]()', event)
+        expect(send).to_be_disabled()
+        expect(status).not_to_be_empty()
+        assert field.input_value() == original
+        page.evaluate('turnstile.reset()')
+        expect(send).to_be_enabled()
+    for invalid in ("turnstile.token = ''", "turnstile.getResponse = () => { throw Error('unavailable') }"):
+        page.evaluate("() => { " + invalid + " }")
+        send.click()
+        assert field.input_value() == original and not messages
+        expect(status).to_be_focused()
+        expect(status).not_to_be_empty()
+        page.evaluate("turnstile.getResponse = () => turnstile.token; turnstile.reset()")
+    for index, _ in enumerate(results):
+        with page.expect_response(BASE + '/api/' + action):
+            send.evaluate("button=>{button.click();button.click()}")
+        # The response event can precede JSON parsing and the next challenge callback.
+        expect(send).to_be_enabled()
+        expect(status).to_be_focused()
+        assert len(messages) == index+1
+        assert messages[-1]['token'] == 'synthetic-token'
+        assert messages[-1]['website'] == ''
+        if index < len(results)-1:
+            assert field.input_value() == original, (name, 'lost input', index)
+            assert 'Incorrect success' not in status.inner_text()
+            if results[index][0] == 429:
+                assert 'minute' in status.inner_text().lower() or 'too many' in status.inner_text().lower()
+        else:
+            expect(field).to_have_value('')
+            assert 'accepted' in status.inner_text()
+    page.evaluate("turnstile.options['error-callback']()")
+    expect(status).to_contain_text('accepted')
+    expect(send).to_be_disabled()
+    assert not errors, errors
+    print(name, 'native validation, simulated failures, acceptance, and input retention passed')
+    page.close()
+
+
 with sync_playwright() as pw:
-  browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE'),args=['--no-sandbox','--disable-dev-shm-usage'])
-  page=browser.new_page(viewport={'width':375,'height':812})
-  messages=[]
-  failures=[True,False]
-  def mock_enabled(route):
-    path=urlsplit(route.request.url).path
-    if path=='/api/form-config':return route.fulfill(status=200,json={'enabled':True,'siteKey':'fake-public-key'})
-    if path=='/api/contact':
-      messages.append(route.request.post_data_json)
-      fail=failures.pop(0)
-      return route.fulfill(status=502 if fail else 200,json={'ok':not fail,'message':'Delivery could not be confirmed.' if fail else 'Your message was submitted.'})
-    f=root/path.lstrip('/')
-    if f.is_dir():f=f/'index.html'
-    if not f.is_file():return route.fulfill(status=404,body='')
-    return route.fulfill(path=str(f),content_type=mimetypes.guess_type(f)[0] or 'application/octet-stream')
-  page.route('https://preview.retreebg.org/**',mock_enabled)
-  page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*',lambda route:route.fulfill(content_type='application/javascript',body="""
-  let opts; window.turnstile={
-    render(selector, options){opts=options;queueMicrotask(()=>opts.callback('fake-token'));return 'mock-widget'},
-    getResponse(){return 'fake-token'},
-    reset(){queueMicrotask(()=>opts.callback('fake-token'))}
-  };
-  """))
-  page.goto('https://preview.retreebg.org/contact/',wait_until='networkidle')
-  page.get_by_label('Name *',exact=True).fill('Synthetic Test')
-  page.get_by_label('Email address *',exact=True).fill('test@example.org')
-  page.get_by_label('Volunteering',exact=True).check()
-  page.get_by_label('Message *',exact=True).fill('Synthetic preview form test')
-  page.get_by_role('button',name='Send message').click()
-  page.wait_for_function("document.querySelector('#form-status').textContent.includes('could not be confirmed')")
-  assert page.get_by_label('Message *',exact=True).input_value()=='Synthetic preview form test'
-  page.get_by_role('button',name='Send message').click()
-  page.wait_for_function("document.querySelector('#form-status').textContent.includes('Your message was submitted')")
-  assert page.get_by_label('Message *',exact=True).input_value()==''
-  assert len(messages)==2 and messages[0]['token']=='fake-token'
-  print('mobile contact form: simulated failure retained input; success cleared input and announced result')
-  browser.close()
+    engine = os.environ.get('ENGINE', 'chromium')
+    browser = getattr(pw, engine).launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE'))
+    print(engine, browser.version)
+    pages(browser, 320, 760, 'narrow')
+    pages(browser, 375, 812, 'mobile')
+    pages(browser, 1440, 1000, 'desktop')
+    pages(browser, 320, 760, 'no-script', javascript=False)
+    for form in ('contact','request'):
+        submissions(browser, form)
+        unavailable(browser, form)
+    browser.close()

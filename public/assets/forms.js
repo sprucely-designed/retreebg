@@ -1,63 +1,118 @@
-const form=document.querySelector('form[data-form]');
-const status=document.querySelector('#form-status');
-const button=form.querySelector('button[type="submit"]');
-let widget, ready=false, sending=false;
-function show(message,isError=false,focus=false){
-  status.textContent=message;
-  status.toggleAttribute('data-error',isError);
-  if(focus)status.focus();
+const form = document.querySelector('form[data-form]');
+const status = document.querySelector('#form-status');
+const button = form.querySelector('button[type="submit"]');
+const challengeProblem = 'The spam check needs another try. Complete the check or use the link above.';
+const uncertain = 'We could not confirm delivery. Please contact us directly before trying again.';
+let widget;
+let sending = false;
+
+function show(message, isError = false, focus = false) {
+  status.textContent = message;
+  status.toggleAttribute('data-error', isError);
+  if (focus) status.focus();
 }
-function loadTurnstile(){
-  return new Promise((resolve,reject)=>{
-    const script=document.createElement('script');
-    script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.async=true;
-    script.onload=()=>window.turnstile?resolve(window.turnstile):reject();
-    script.onerror=reject;
+
+function loadTurnstile() {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    script.onload = () => window.turnstile ? resolve(window.turnstile) : reject();
+    script.onerror = reject;
     document.head.append(script);
   });
 }
-async function init(){
+
+function pause() {
+  button.disabled = true;
+  if (!sending && !status.textContent) show(challengeProblem, true);
+}
+
+function resetChallenge() {
+  button.disabled = true;
   try {
-    const response=await fetch('/api/form-config',{headers:{Accept:'application/json'}});
-    const config=await response.json();
-    if(!response.ok||!config.enabled) {
-      show('Online sending is not configured for this version. You can use the alternate contact option below.',true);
-      return;
-    }
-    const turnstile=await loadTurnstile();
-    widget=turnstile.render('#challenge',{
-      sitekey:config.siteKey,action:form.dataset.form,
-      appearance:'interaction-only',size:document.querySelector('#challenge').getBoundingClientRect().width >= 300 ? 'flexible' : 'compact',
-      callback:()=>{ready=true;},
-      'expired-callback':()=>{ready=false;},
-      'error-callback':()=>{ready=false;show('The spam check could not load. Please use the alternate option if it continues.',true);}
-    });
+    window.turnstile.reset(widget);
   } catch {
-    show('The online form is temporarily unavailable. Please use the alternate contact option below.',true);
+    // Preserve the submission result even when the next challenge fails.
+    if (!status.textContent) show(challengeProblem, true);
   }
 }
-form.addEventListener('submit',async event=>{
+
+async function init() {
+  try {
+    const response = await fetch('/api/form-config', {
+      headers: {Accept: 'application/json'}, redirect: 'error', signal: AbortSignal.timeout(10000)
+    });
+    if (response.status !== 200) return;
+    const config = await response.json();
+    if (config?.enabled !== true || typeof config.siteKey !== 'string' || !config.siteKey.trim()) return;
+
+    const turnstile = await loadTurnstile();
+    widget = turnstile.render('#challenge', {
+      sitekey: config.siteKey,
+      action: form.dataset.form,
+      appearance: 'interaction-only',
+      size: 'compact',
+      'response-field': false,
+      callback() {
+        if (sending) return;
+        form.hidden = false;
+        button.disabled = false;
+        if (status.textContent === challengeProblem) show('');
+      },
+      'expired-callback': pause,
+      'timeout-callback': pause,
+      'error-callback': pause
+    });
+  } catch {
+    // The static application and email links work independently of this service.
+    show('The online form is unavailable. Please use the link above.', true);
+  }
+}
+
+form.addEventListener('submit', async event => {
   event.preventDefault();
-  if(sending)return;
-  if(!ready||widget===undefined){show('Please complete the spam check, or use the alternate contact option below.',true,true);return;}
-  const data=Object.fromEntries(new FormData(form));
-  const token=window.turnstile.getResponse(widget);
-  delete data['cf-turnstile-response'];
-  data.token=token;
-  sending=true;ready=false;button.disabled=true;
+  if (sending || form.hidden || button.disabled || widget === undefined) return;
+
+  let token;
+  try {
+    token = window.turnstile.getResponse(widget);
+  } catch {
+    token = '';
+  }
+  if (typeof token !== 'string' || !token.trim()) {
+    show('Nothing was sent. Wait for the spam check and try again, or use the link above.', true, true);
+    resetChallenge();
+    return;
+  }
+
+  const data = Object.fromEntries(new FormData(form));
+  data.token = token;
+  sending = true;
+  button.disabled = true;
+  form.inert = true;
   show('Sending your message…');
   try {
-    const res=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});
-    const result=await res.json();
-    if(res.ok&&result.ok){
+    const response = await fetch(form.action, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
+      headers: {'Content-Type': 'application/json', Accept: 'application/json'},
+      body: JSON.stringify(data)
+    });
+    const result = await response.json();
+    const message = typeof result?.message === 'string' ? result.message.trim() : '';
+    if (response.status === 200 && result?.ok === true && message) {
       form.reset();
-      show(result.message,false,true);
-    }else show(result.message||'We could not confirm delivery. Please contact us directly.',true,true);
+      show(message, false, true);
+    } else {
+      show(!response.ok && result?.ok === false && message ? message : uncertain, true, true);
+    }
   } catch {
-    show('We could not confirm delivery. Please contact us directly instead of submitting repeatedly.',true,true);
+    show(uncertain, true, true);
   } finally {
-    sending=false;button.disabled=false;window.turnstile.reset(widget);
+    form.inert = false;
+    sending = false;
+    resetChallenge();
   }
 });
+
 init();

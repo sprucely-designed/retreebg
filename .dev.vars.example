@@ -1,0 +1,6 @@
+# Copy to .dev.vars only for a deliberate, isolated integration test.
+# No real credentials committed. FORMS_ENABLED defaults to false.
+POSTMARK_SERVER_TOKEN=POSTMARK_API_TEST
+TURNSTILE_SECRET_KEY=replace-with-test-or-preview-secret
+# Supply FORMS_ENABLED=true, TURNSTILE_SITE_KEY, ALLOWED_HOSTNAMES,
+# POSTMARK_FROM and POSTMARK_TO only after reviewing README.

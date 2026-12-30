@@ -20,7 +20,7 @@ Keep navigation and footers consistent across all six files. Keep the home and o
 
 ## Check a local copy
 
-Use Node.js 22 or newer and npm. Run each command from the repository root.
+Use Node.js 22.19.0 or newer and npm. Run each command from the repository root.
 
 ```sh
 npm ci

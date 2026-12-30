@@ -83,20 +83,26 @@ function validate(input,fields) {
   if(Object.keys(input).some(k=>!Object.hasOwn(fields,k)&&k!=='website'&&k!=='token')) return null;
   if(input.website!=='' || !validToken(input.token) || input.token.length>2048) return null;
   const result={};
-  for(const [key,[,max,required,options]] of Object.entries(fields)){
+  for(const [key,[label,max,required,options]] of Object.entries(fields)){
     const raw=Object.hasOwn(input,key)?input[key]:'';
-    if(typeof raw!=='string' || raw.length>max)return null;
+    if(typeof raw!=='string')return null;
+    if(raw.length>max)return {field:key,message:`Use ${max} characters or fewer for “${label}”.`};
+    const value=raw.trim();
+    if(options && (required || value) && !options.includes(value)){
+      return {field:key,message:`Choose a listed option for “${label}”.`};
+    }
+    if(required && !value)return {field:key,message:`Enter your ${label.toLowerCase()}.`};
     if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(raw))return null;
     if(/[\r\n\t]/.test(raw) && !['address','conditions','message'].includes(key))return null;
-    const value=raw.trim();
-    if((required&&!value)||(value&&options&&!options.includes(value)))return null;
-    if(key==='email'&&!validEmail(raw))return null;
+    if(key==='email' && !validEmail(raw)){
+      return {field:key,message:'Enter an email address with a full domain, including a dot.'};
+    }
     result[key]=value;
   }
   // A changed or skipped choice withdraws any previous free-text answer.
   if (result.benefit !== 'Other') delete result.benefitOther;
   if (result.referral !== 'Other') delete result.referralOther;
-  return result;
+  return {data:result};
 }
 async function verify(fetcher,request,env,token,action,hostname){
   const payload={secret:env.TURNSTILE_SECRET_KEY,response:token};
@@ -152,8 +158,10 @@ export function createHandler(fetcher=globalThis.fetch) {
     try { input=await readJson(request); }
     catch(e){return error(e instanceof RangeError?'The request is too large.':'Invalid request.',e instanceof RangeError?413:400);}
     const schema=forms[action];
-    const data=validate(input,schema.fields);
-    if(!data)return error('Check the required fields and complete the spam check, then try again.');
+    const validation=validate(input,schema.fields);
+    if(!validation)return error('Invalid request. Please try again.');
+    const {data,field,message}=validation;
+    if(!data)return json({ok:false,field,message},400);
     try {
       const ip=request.headers.get('CF-Connecting-IP')||'unknown';
       const {success}=await env.FORM_RATE_LIMITER.limit({key:ip});

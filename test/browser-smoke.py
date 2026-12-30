@@ -185,6 +185,63 @@ def unavailable(browser, name):
     print(name, 'bad config, unavailable network, and widget load failure passed')
 
 
+def field_errors(page, name, send, action):
+    url = BASE + '/api/' + action
+    replies = []
+    posts = []
+
+    def reject(route):
+        posts.append(route.request.post_data_json)
+        route.fulfill(status=400, json={'ok':False, **replies.pop(0)})
+
+    page.route(url, reject)
+    person = 'name' if name == 'contact' else 'firstName'
+    details = 'message' if name == 'contact' else 'conditions'
+    for key, value, message in [(person, '   ', 'Enter your name.'),
+                                (details, '   ', 'Enter the requested details.'),
+                                ('email', 'a@b', 'Enter a complete email address.')]:
+        field = page.locator(f'[name="{key}"]')
+        original = field.input_value()
+        described = field.get_attribute('aria-describedby')
+        field.fill(value)
+        replies.append({'field':key, 'message':message})
+        send.click()
+        expect(field).to_be_focused()
+        expect(field).to_have_attribute('aria-invalid', 'true')
+        expect(field).to_have_value(value)
+        expect(send).to_be_enabled()
+        assert posts[-1][key] == value
+        assert field.get_attribute('aria-describedby').split() == (described or '').split() + ['field-error']
+        expect(page.locator('#field-error')).to_have_text(message)
+        expect(page.locator('#field-error')).to_be_in_viewport(ratio=1)
+        expect(field).to_be_in_viewport(ratio=1)
+        field.fill(original)
+        assert not field.get_attribute('aria-invalid')
+        assert field.get_attribute('aria-describedby') == described
+        expect(page.locator('#field-error')).to_have_count(0)
+    choice = 'topic' if name == 'contact' else 'contactPreference'
+    selected = page.locator(f'input[name="{choice}"]:checked')
+    saved = selected.input_value()
+    replies.append({'field':choice, 'message':'Choose a listed option.'})
+    send.click()
+    expect(selected).to_be_focused()
+    expect(selected).to_have_attribute('aria-invalid', 'true')
+    expect(selected).to_have_accessible_description('Choose a listed option.')
+    expect(page.locator('#field-error')).to_be_in_viewport(ratio=1)
+    expect(selected).to_be_in_viewport(ratio=1)
+    page.locator(f'input[name="{choice}"]').first.check()
+    expect(page.locator('#field-error')).to_have_count(0)
+    page.locator(f'input[name="{choice}"][value="{saved}"]').check()
+    for key in ['website', 'submit', '#form-status', 'constructor']:
+        replies.append({'field':key, 'message':'Check your entries.'})
+        send.click()
+        expect(page.get_by_role('status')).to_be_focused()
+        expect(send).to_be_enabled()
+        expect(page.locator('[aria-invalid="true"]')).to_have_count(0)
+    assert len(posts) == 8 and not replies
+    page.unroute(url, reject)
+
+
 def submissions(browser, name):
     page = browser.new_page(viewport={'width':375,'height':812}, service_workers='block')
     page.set_default_timeout(4500)
@@ -224,6 +281,8 @@ def submissions(browser, name):
     expect(page.locator('input[required]').first).to_be_focused()
     field = fill(page, name)
     original = field.input_value()
+    field_errors(page, name, send, action)
+    assert field.input_value() == original and not messages
     status = page.get_by_role('status')
     for event in ('expired-callback', 'error-callback', 'timeout-callback'):
         page.evaluate('e => turnstile.options[e]()', event)
@@ -262,7 +321,7 @@ def submissions(browser, name):
     expect(status).to_contain_text('accepted')
     expect(send).to_be_disabled()
     assert not errors, errors
-    print(name, 'native validation, simulated failures, acceptance, and input retention passed')
+    print(name, 'native validation, inline corrections, simulated failures, acceptance, and input retention passed')
     page.close()
 
 

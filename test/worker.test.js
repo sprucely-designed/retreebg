@@ -381,3 +381,45 @@ test('skip or change an optional choice without mailing a previous Other answer'
     assert.equal(TextBody.includes('prior referral'),choices.referral==='Other');
   }
 });
+
+test('field errors identify the first correction without echoing input or sending mail',async()=>{
+  const {handler,calls}=harness();
+  for (const [route,form,field,value,instruction] of [
+    ['contact',contact,'name','  ',/enter.*name/i],
+    ['contact',contact,'message',' \n\t',/enter.*message/i],
+    ['contact',contact,'email','a@b',/email address.*domain/i],
+    ['contact',contact,'message','x'.repeat(2001),/2000.*message/i],
+    ['contact',contact,'topic','private-input',/choose.*topic/i],
+    ['tree-request',tree,'firstName','\t',/enter.*first name/i],
+    ['tree-request',tree,'address','  ',/enter.*street address/i],
+    ['tree-request',tree,'email','a@b',/email address.*domain/i],
+    ['tree-request',tree,'conditions','x'.repeat(2001),/2000.*planting/i],
+    ['tree-request',tree,'cityLimits','private-input',/choose.*city limits/i]
+  ]) {
+    const response=await handler(request('/api/'+route,{...form,[field]:value}),vars);
+    assert.equal(response.status,400);
+    const body=await response.json();
+    assert.deepEqual(body,{ok:false,field,message:body.message});
+    assert.match(body.message,instruction);
+    assert.doesNotMatch(body.message,/spam|private-input|a@b|xxxx|secret-key|one-time-token|mock-server-token/i);
+  }
+  assert.equal(calls.length,0);
+});
+
+test('invalid envelopes and provider errors never disclose fields or submitted values',async()=>{
+  const {handler,calls}=harness();
+  for(const change of [{'private-key':'private-input'},{website:'private-input'},{token:''}]){
+    const response=await handler(request('/api/contact',{...contact,name:'',...change}),vars);
+    assert.equal(response.status,400);
+    assert.doesNotMatch(await response.text(),/"field"|private-key|private-input/);
+  }
+  const malformed=await handler(request('/api/contact',contact,{body:'{"private-key":'}),vars);
+  assert.equal(malformed.status,400);
+  assert.doesNotMatch(await malformed.text(),/"field"|private-key/);
+  assert.equal(calls.length,0);
+  for(const [options,status] of [[{verification:{success:false}},400],[{postmark:{ErrorCode:300}},502]]){
+    const response=await harness(options).handler(request('/api/tree-request',tree),vars);
+    assert.equal(response.status,status);
+    assert.doesNotMatch(await response.text(),/"field"|Jane|one-time-token|secret-key|mock-server-token/);
+  }
+});
